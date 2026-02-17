@@ -1,0 +1,212 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Word 文档自动批阅工具</title>
+    <!-- 引入处理压缩包的库 JSZip -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- 引入预览 Word 的库 docx-preview -->
+    <script src="https://unpkg.com/docx-preview@0.1.15/dist/docx-preview.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f4f7f6;
+            padding: 20px;
+            color: #333;
+        }
+
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            max-width: 800px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #2c3e50;
+        }
+
+        .upload-section {
+            margin: 30px 0;
+            padding: 20px;
+            border: 2px dashed #3498db;
+            border-radius: 8px;
+            background-color: #f0f8ff;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .custom-file-upload {
+            border: 1px solid #3498db;
+            background: #3498db;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            display: inline-block;
+            transition: 0.3s;
+        }
+
+            .custom-file-upload:hover {
+                background: #2980b9;
+            }
+
+        #preview-container {
+            margin-top: 20px;
+            border: 1px solid #ccc;
+            height: 500px; /* 预览窗口高度 */
+            overflow-y: scroll;
+            background: white;
+            display: none; /* 默认隐藏 */
+        }
+
+        .download-btn {
+            margin-top: 20px;
+            background-color: #27ae60;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            text-decoration: none;
+            display: none; /* 默认隐藏 */
+            font-size: 18px;
+            border-radius: 6px;
+            cursor: pointer;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+            .download-btn:hover {
+                background-color: #219150;
+            }
+
+        .loading {
+            color: #666;
+            font-style: italic;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Word 文档自动批阅工具 📝</h1>
+        <p>上传 Word 文档 (.docx)，自动在末尾添加“你过关！！！”并预览下载</p>
+
+        <div class="upload-section">
+            <label for="file-upload" class="custom-file-upload">
+                📂 选择 Word 文档
+            </label>
+            <input id="file-upload" type="file" accept=".docx" />
+            <p id="filename" style="margin-top: 10px; font-size: 0.9em; color: #666;"></p>
+        </div>
+
+        <div id="loading-msg" class="loading">正在处理文档，请稍候...</div>
+
+        <a id="download-link" class="download-btn">⬇️ 下载处理后的文档</a>
+
+        <div id="preview-container"></div>
+    </div>
+
+    <script>
+        document.getElementById('file-upload').addEventListener('change', handleFileSelect, false);
+
+        async function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            // 显示文件名
+            document.getElementById('filename').innerText = "已选择: " + file.name;
+            document.getElementById('loading-msg').style.display = 'block';
+            document.getElementById('preview-container').style.display = 'none';
+            document.getElementById('download-link').style.display = 'none';
+
+            try {
+                // 1. 读取文件为 ArrayBuffer
+                const arrayBuffer = await file.arrayBuffer();
+
+                // 2. 使用 JSZip 解压 docx (docx 本质是 zip)
+                const zip = await JSZip.loadAsync(arrayBuffer);
+
+                // 3. 获取文档核心内容 word/document.xml
+                // 这是 Word 存放文字的地方
+                const docXmlPath = "word/document.xml";
+                let docXml = await zip.file(docXmlPath).async("string");
+
+                // 4. 构建我们要插入的 XML 字符串
+                // 这里包含：2个空段落 + 1个居中、红色、大号字体的“你过关！！！”段落
+                // Word 的 XML 语法 (OpenXML) 非常繁琐，下面是手动拼接的代码
+                const newParagraphs = `
+                    <w:p/>
+                    <w:p/>
+                    <w:p>
+                        <w:pPr>
+                            <w:jc w:val="center"/>
+                        </w:pPr>
+                        <w:r>
+                            <w:rPr>
+                                <w:b/>
+                                <w:color w:val="FF0000"/>
+                                <w:sz w:val="48"/>
+                            </w:rPr>
+                            <w:t>你过关！！！</w:t>
+                        </w:r>
+                    </w:p>
+                `;
+
+                // 5. 将新内容插入到 <body> 结束标签之前
+                // 找到 </w:body> 的位置
+                const bodyEndIndex = docXml.lastIndexOf("</w:body>");
+                if (bodyEndIndex === -1) {
+                    alert("无法解析文档格式，可能不是标准的 .docx 文件");
+                    return;
+                }
+
+                // 拼接字符串
+                const modifiedXml = docXml.slice(0, bodyEndIndex) + newParagraphs + docXml.slice(bodyEndIndex);
+
+                // 6. 将修改后的 XML 写回 Zip
+                zip.file(docXmlPath, modifiedXml);
+
+                // 7. 生成新的 docx 文件流 (Blob)
+                const outBlob = await zip.generateAsync({
+                    type: "blob",
+                    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                });
+
+                // 8. 设置下载链接
+                const downloadLink = document.getElementById('download-link');
+                downloadLink.href = URL.createObjectURL(outBlob);
+                downloadLink.download = "已过关_" + file.name;
+                downloadLink.style.display = "inline-block";
+
+                // 9. 使用 docx-preview 在网页上显示修改后的文档
+                const previewContainer = document.getElementById('preview-container');
+                previewContainer.style.display = "block";
+
+                // 渲染预览
+                await docx.renderAsync(outBlob, previewContainer, null, {
+                    inWrapper: false,
+                    ignoreWidth: false,
+                    className: "docx_viewer"
+                });
+
+                document.getElementById('loading-msg').style.display = 'none';
+
+            } catch (err) {
+                console.error(err);
+                alert("处理出错：" + err.message);
+                document.getElementById('loading-msg').style.display = 'none';
+            }
+        }
+    </script>
+</body>
+</html>
